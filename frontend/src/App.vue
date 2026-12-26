@@ -74,4 +74,8 @@ main { padding-bottom: 56px; }
 nav { display: flex; gap: 6px; }
 nav button[aria-current='page'] { background: #fff; color: var(--ink); }
 .error { background: #fff; color: var(--ink); border-radius: 12px; padding: 10px 16px; margin-bottom: 16px; font-weight: 700; }
+@media (min-width: 641px) and (min-height: 540px) {
+  .top, main { width: 100%; max-width: max(1240px, 150dvh); margin: 0 auto; padding-block: 12px; }
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 0; }
+}
 </style>

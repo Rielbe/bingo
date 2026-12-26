@@ -5,6 +5,7 @@ import { play } from '../games'
 import { settings, voiceNote } from '../speech'
 import { remembered } from '../storage'
 import DrumArt from './DrumArt.vue'
+import RattleToggle from './RattleToggle.vue'
 import VoiceSettings from './VoiceSettings.vue'
 import VoiceToggle from './VoiceToggle.vue'
 
@@ -40,7 +41,10 @@ async function start() {
           ¿Cuántos cartones?
           <input v-model.number="draft.n" type="number" min="1" max="60" step="1" inputmode="numeric" required />
         </label>
-        <VoiceToggle />
+        <div class="toggles">
+          <VoiceToggle />
+          <RattleToggle />
+        </div>
         <VoiceSettings v-if="settings.on" />
         <p v-if="voiceNote" role="status">{{ voiceNote }}</p>
         <button class="go" :disabled="busy">Empezar partida nueva</button>
@@ -56,6 +60,7 @@ async function start() {
   gap: clamp(20px, 4vw, 56px);
   align-items: center;
 }
+.toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 form { display: grid; gap: 18px; margin-top: 18px; }
 .count { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: center; font-weight: 800; }
 fieldset { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -74,4 +79,13 @@ fieldset input { position: absolute; opacity: 0; width: 1px; min-height: 0; padd
 fieldset label:has(:checked) { background: #fff; color: var(--ink); }
 fieldset label:has(:focus-visible) { outline: 3px solid var(--sun); outline-offset: 2px; }
 @media (max-width: 640px) { .setup { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 641px) and (min-height: 540px) {
+  .setup { flex: 1; }
+  .setup > svg { max-height: calc(100dvh - 100px); }
+}
+@media (min-width: 641px) and (min-height: 540px) and (max-height: 760px) {
+  form { gap: 10px; margin-top: 10px; }
+  h1 { font-size: 36px; }
+  .go { min-height: 50px; }
+}
 </style>

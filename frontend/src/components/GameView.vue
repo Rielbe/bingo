@@ -3,9 +3,11 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { api, type Game, type Turn } from '../api'
 import { ask } from '../dialog'
 import { play, prizeText } from '../games'
+import { unlockRattle } from '../rattle'
 import { hush, say, settings, unlockAudio, voiceNote } from '../speech'
 import BallDrum from './BallDrum.vue'
-import BingoCard from './BingoCard.vue'
+import CardGrid from './CardGrid.vue'
+import RattleToggle from './RattleToggle.vue'
 import VoiceSettings from './VoiceSettings.vue'
 import VoiceToggle from './VoiceToggle.vue'
 
@@ -88,6 +90,7 @@ function drawBall() {
 async function spinAndDraw() {
   busy.value = true
   unlockAudio()
+  unlockRattle()
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches
   // In automatic mode, leave half of the interval for the voice.
   const seconds = auto.value ? Math.min(DRAW_SECONDS, auto.value / 2) : DRAW_SECONDS
@@ -203,7 +206,7 @@ async function finish() {
 </script>
 
 <template>
-  <section class="game">
+  <section class="game" :class="{ dealt: game.cards.length }">
     <div class="caller">
       <div class="stage">
         <Transition name="drum">
@@ -231,10 +234,13 @@ async function finish() {
           <option :value="3">Cada 3 s</option>
           <option :value="5">Cada 5 s</option>
           <option :value="8">Cada 8 s</option>
+          <option :value="10">Cada 10 s</option>
+          <option :value="15">Cada 15 s</option>
         </select>
       </label>
       <div class="row">
         <VoiceToggle />
+        <RattleToggle />
         <button :disabled="busy || (!over && !last)" @click="undo">{{ undoLabel }}</button>
         <button v-if="!over" :disabled="locked" @click="finish">Terminar</button>
       </div>
@@ -247,9 +253,7 @@ async function finish() {
     <div class="board" aria-label="Tablero de números">
       <span v-for="n in 90" :key="n" :class="{ on: drawn.has(n), now: n === last }">{{ n }}</span>
     </div>
-    <div v-if="game.cards.length" class="cards">
-      <BingoCard v-for="(cells, i) in game.cards" :key="i" :number="i + 1" :cells="cells" :drawn="drawn" />
-    </div>
+    <CardGrid v-if="game.cards.length" class="cards" :cards="game.cards" :drawn="drawn" />
   </section>
 </template>
 
@@ -322,15 +326,58 @@ summary { cursor: pointer; font-weight: 700; padding: 10px 0; min-height: 44px; 
 }
 .board .on { background: #fff; color: var(--ink); }
 .board .now { background: var(--sun); }
-.cards {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
-  gap: 16px;
-}
+.cards { grid-column: 1 / -1; }
 @media (max-width: 640px) {
   .game { grid-template-columns: minmax(0, 1fr); }
   .stage { --ball: 170px; }
   .ball { font-size: 72px; }
+}
+/* Fits the window: the ball, the board and the cards take the height left. */
+@media (min-width: 641px) and (min-height: 540px) {
+  .game {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: max(310px, min(30vw, 46dvh)) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  /* It only scrolls if the voice settings do not fit once open. */
+  .caller { display: flex; flex-direction: column; align-items: center; padding: 5px; overflow-y: auto; }
+  .caller > * { flex: none; }
+  .caller > .stage { flex: 1 0 100px; width: 100%; aspect-ratio: auto; container-type: size; }
+  .stage > * { --ball: calc(min(100cqw, 100cqh) / 1.2); }
+  .drum { width: calc(var(--ball) * 1.2); }
+  .ball { font-size: calc(var(--ball) * 0.41); }
+
+  .board { container-type: size; grid-template-rows: repeat(9, minmax(0, 1fr)); }
+  .board span {
+    width: min(100%, (100cqh - 32px) / 9);
+    max-width: none;
+    max-height: none;
+    align-self: center;
+    font-size: max(14px, min(4cqw, 4.4cqh));
+  }
+
+  /* With cards, a low board of two tens per row leaves them more room. */
+  .dealt { grid-template-rows: auto minmax(0, 1fr); row-gap: 10px; }
+  .dealt .caller { grid-row: 1 / 3; }
+  .dealt .cards { grid-column: 2; }
+  .dealt .board {
+    container-type: inline-size;
+    grid-template: none / repeat(20, minmax(0, 1fr));
+    gap: 3px;
+    padding: 8px;
+  }
+  .dealt .board span { width: 100%; font-size: clamp(11px, 2.1cqw, 24px); }
+}
+@media (min-width: 641px) and (min-height: 540px) and (max-height: 760px) {
+  .caller { gap: 6px; }
+  .caller button, .caller select { min-height: 38px; padding-block: 4px; }
+  .caller .go { min-height: 46px; }
+  .caller .row { gap: 6px; }
+  .last { min-height: 30px; }
+  .last i { width: 30px; line-height: 30px; }
+  .message { padding-block: 6px; font-size: 18px; }
+  summary { min-height: 38px; padding: 6px 0; }
 }
 </style>

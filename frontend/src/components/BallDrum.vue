@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, shallowRef, watch } from 'vue'
+import { knock } from '../rattle'
 
 /** rest: still, or stopping if it was turning. spin: turning. out: `ball` leaves through the hatch. */
 const props = defineProps<{
@@ -27,6 +28,10 @@ const FULL_SPEED = 6.5
 const SLOW_SPEED = 1.2
 /** Seconds for the drum and the balls to settle when it stops. */
 const STOP_SECONDS = 2
+/** Speeds at which a hit starts to be heard and at which it is loudest. Balls
+ * lying on each other always hit a little. */
+const SOFT_HIT = 200
+const HARD_HIT = 800
 /** Where the ball goes when it leaves, after its place in the drum. It ends on
  * the tray, where the big ball in GameView starts growing. */
 const WAY_OUT = [
@@ -51,6 +56,9 @@ const balls: Ball[] = [...props.numbers]
   }))
 let speed = 0
 let angle = 0
+/** Fastest hit since the last knock, and steps left until the next one. */
+let hardest = 0
+let untilKnock = 0
 let leaving: { ball: Ball; x: number; y: number; turn: number } | undefined
 
 function step(target: number) {
@@ -82,6 +90,7 @@ function collide(a: Ball, b: Ball) {
   b.y += (ny * overlap) / 2
   const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
   if (closing <= 0) return
+  hardest = Math.max(hardest, closing)
   const push = closing * 0.75
   a.vx -= push * nx
   a.vy -= push * ny
@@ -101,11 +110,25 @@ function hitWall(b: Ball) {
   b.x = CX + nx * limit
   b.y = CY + ny * limit
   const outward = Math.max(0, b.vx * nx + b.vy * ny)
+  hardest = Math.max(hardest, outward)
   const along = b.vy * nx - b.vx * ny
   const drag = (speed * RADIUS - along) * 0.04
   b.vx -= outward * 1.4 * nx + drag * ny
   b.vy -= outward * 1.4 * ny - drag * nx
   b.turn += ((speed * 180) / Math.PI) * STEP
+}
+
+/** Plays the hardest of the latest hits. There are too many to play them all,
+ * and evenly spaced they would buzz. */
+function rattle(delay: number) {
+  if (--untilKnock > 0) return
+  if (hardest > SOFT_HIT) {
+    const strength = Math.min(1, 0.12 + ((hardest - SOFT_HIT) / (HARD_HIT - SOFT_HIT)) ** 1.3)
+    knock(strength * Math.min(1, (2 * speed) / FULL_SPEED), delay)
+  }
+  hardest = 0
+  // Mostly close together, with some gaps: 2 to 20 steps.
+  untilKnock = 2 + Math.floor(Math.random() ** 2 * 19)
 }
 
 /** A yellow ball, like the big one, takes the drawn number. */
@@ -158,7 +181,10 @@ watch(
       owed += Math.min(0.05, Math.max(0, now - before) / 1000)
       before = now
       const target = phase !== 'spin' ? 0 : progress < 0.8 ? FULL_SPEED : SLOW_SPEED
-      for (; owed >= STEP; owed -= STEP) step(target)
+      for (let delay = 0; owed >= STEP; owed -= STEP, delay += STEP) {
+        step(target)
+        rattle(delay)
+      }
       if (phase === 'out') moveLeaving(Math.min(1, progress))
       frame.value = snapshot()
       if (phase === 'rest' && now - start > STOP_SECONDS * 1000) return
