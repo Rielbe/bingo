@@ -18,6 +18,7 @@
       "program": "${workspaceFolder}/frontend/node_modules/vite/bin/vite.js",
       "args": ["--port", "5173", "--strictPort"],
       "cwd": "${workspaceFolder}/frontend",
+      "preLaunchTask": "Wait for backend",
       // No colours, so serverReadyAction can match the URL.
       "env": { "NO_COLOR": "1" },
       "console": "integratedTerminal",
