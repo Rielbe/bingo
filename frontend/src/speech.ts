@@ -11,6 +11,15 @@ export const voiceNote = ref('')
 // already played after a tap.
 const audio = new Audio()
 let cancel = () => {}
+// 20 ms of silence.
+const SILENCE = 'data:audio/wav;base64,UklGRmQBAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YUABAAAA' + 'A'.repeat(426) + '=='
+
+/** Call it during a tap when the voice will only speak some seconds later. */
+export function unlockAudio() {
+  if (audio.src) return
+  audio.src = SILENCE
+  audio.play().catch(() => {})
+}
 
 export function hush() {
   cancel()

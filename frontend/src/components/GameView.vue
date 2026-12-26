@@ -3,7 +3,8 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { api, type Game, type Turn } from '../api'
 import { ask } from '../dialog'
 import { play, prizeText } from '../games'
-import { hush, say, settings, voiceNote } from '../speech'
+import { hush, say, settings, unlockAudio, voiceNote } from '../speech'
+import BallDrum from './BallDrum.vue'
 import BingoCard from './BingoCard.vue'
 import VoiceSettings from './VoiceSettings.vue'
 import VoiceToggle from './VoiceToggle.vue'
@@ -15,13 +16,13 @@ const over = computed(() => props.game.end !== null)
 const paper = computed(() => props.game.mode === 'paper')
 const drawn = computed(() => new Set(props.game.drawn))
 const last = computed(() => props.game.drawn.at(-1))
-const previous = computed(() => props.game.drawn.slice(-6, -1).reverse())
 const message = computed(() => {
   const { game } = props
   if (game.bingo) return `¡${prizeText('Bingo', game, game.bingo)}!`
   if (over.value) return 'Partida terminada sin bingo'
   return game.line ? prizeText('Línea', game, game.line) : ''
 })
+const drawLabel = computed(() => (running.value ? 'Pausar' : auto.value ? 'Reanudar' : 'Sacar bola'))
 const undoLabel = computed(() => {
   const { game } = props
   if (over.value) return 'Deshacer final'
@@ -41,52 +42,136 @@ async function act(call: () => Promise<Turn>) {
   return turn
 }
 
-async function drawBall() {
-  const turn = await act(() => api.draw(props.game.id))
+/* Drawing a ball: the drum spins, the server picks the number and the ball
+   comes out. Until it is out, neither the board nor the cards know it. */
+const DRAW_SECONDS = 5
+const SPIN_PART = 0.7
+const OUT_PART = 0.2 // The rest is the `pop` animation.
+const phase = ref<'rest' | 'spin' | 'out'>('rest')
+const phaseSeconds = ref(0)
+const coming = ref<number>()
+/** The ball is still undecided, so the spin can be called off. */
+const undecided = ref(false)
+const locked = computed(() => busy.value && !undecided.value)
+const left = computed(() => Array.from({ length: 90 }, (_, i) => i + 1).filter((n) => !drawn.value.has(n)))
+const showDrum = computed(() => phase.value !== 'rest' || !last.value)
+const previous = computed(() =>
+  (phase.value === 'rest' ? props.game.drawn.slice(-6, -1) : props.game.drawn.slice(-5)).reverse(),
+)
+
+let endPhase = (_finished: boolean) => {}
+
+/** Resolves to false if it is cut short. */
+function runPhase(name: 'spin' | 'out', seconds: number) {
+  phase.value = name
+  phaseSeconds.value = seconds
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(resolve, seconds * 1000, true)
+    endPhase = (finished) => {
+      clearTimeout(timer)
+      resolve(finished)
+    }
+  })
+}
+
+function callOffSpin() {
+  if (undecided.value) endPhase(false)
+}
+
+let drawing: Promise<Turn | undefined> = Promise.resolve(undefined)
+
+function drawBall() {
+  if (busy.value) return Promise.resolve(undefined)
+  return (drawing = spinAndDraw())
+}
+
+async function spinAndDraw() {
+  busy.value = true
+  unlockAudio()
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  // In automatic mode, leave half of the interval for the voice.
+  const seconds = auto.value ? Math.min(DRAW_SECONDS, auto.value / 2) : DRAW_SECONDS
+  undecided.value = !still
+  const spun = still || (await runPhase('spin', seconds * SPIN_PART))
+  undecided.value = false
+  const turn = spun
+    ? await play(async () => {
+        const result = await api.draw(props.game.id)
+        coming.value = result.game.drawn.at(-1)
+        if (!still && !unmounted) await runPhase('out', seconds * OUT_PART)
+        return result
+      })
+    : undefined
+  phase.value = 'rest'
+  busy.value = false
   if (turn) pop.value++
   return turn
 }
 
 /* Automatic mode: waits the chosen seconds and for the voice to finish. */
 const auto = ref(0)
+/** false with an interval chosen: paused. */
+const running = ref(false)
 let run = 0
+
+/** Keeps the interval, to resume later. A ball already drawn still comes out. */
+function pauseAuto() {
+  run++
+  running.value = false
+  callOffSpin()
+}
 
 function stopAuto() {
   run++
+  running.value = false
   auto.value = 0
 }
 
+const stopsAuto = ({ say, game }: Turn) => say.length > 1 || game.end !== null || game.drawn.length >= 90
+
 async function runAuto() {
   const mine = ++run
+  running.value = true
+  const interval = () => new Promise((resolve) => setTimeout(resolve, auto.value * 1000))
+  if (busy.value) {
+    // Switched on with a ball already on its way: the interval starts now.
+    const pause = interval()
+    const turn = await drawing
+    if (mine !== run) return
+    if (!turn || stopsAuto(turn)) return stopAuto()
+    await Promise.all([say(turn.say), pause])
+  }
   while (mine === run) {
-    const pause = new Promise((resolve) => setTimeout(resolve, auto.value * 1000))
+    const pause = interval()
     const turn = await drawBall()
     if (mine !== run) {
       if (turn && !unmounted) void say(turn.say)
       return
     }
-    const prize = turn && turn.say.length > 1
-    if (!turn || prize || turn.game.end !== null || turn.game.drawn.length >= 90) stopAuto()
+    if (!turn || stopsAuto(turn)) stopAuto()
     if (turn) await Promise.all([say(turn.say), pause])
   }
 }
 
 async function onDraw() {
+  if (running.value) return pauseAuto()
   if (auto.value) return runAuto()
   const turn = await drawBall()
-  if (turn) await say(turn.say)
+  if (turn && !unmounted) await say(turn.say)
 }
 
 let unmounted = false
 onUnmounted(() => {
   unmounted = true
   stopAuto()
+  endPhase(false)
   hush()
 })
 watch(() => props.game.id, stopAuto)
 
 async function claim(kind: 'line' | 'bingo') {
   stopAuto()
+  callOffSpin()
   const names = await ask({
     title: kind === 'line' ? '¿Quién ha cantado línea?' : '¿Quién ha cantado bingo?',
     text: 'Si han sido varios, sepáralos con comas.',
@@ -106,6 +191,7 @@ async function undo() {
 
 async function finish() {
   stopAuto()
+  callOffSpin()
   const yes = await ask({
     title: '¿Terminar la partida?',
     text: 'Se guardará en el historial sin ganador de bingo.',
@@ -119,8 +205,13 @@ async function finish() {
 <template>
   <section class="game">
     <div class="caller">
-      <div aria-live="assertive">
-        <div :key="pop" class="ball" :class="{ pop: pop }">{{ last }}</div>
+      <div class="stage">
+        <Transition name="drum">
+          <BallDrum v-if="showDrum" class="drum" :phase="phase" :seconds="phaseSeconds" :numbers="left" :ball="coming" />
+        </Transition>
+        <div aria-live="assertive">
+          <div :key="pop" class="ball" :class="{ pop: pop, away: showDrum }">{{ last }}</div>
+        </div>
       </div>
       <div class="last" aria-label="Bolas anteriores">
         <i v-for="n in previous" :key="n">{{ n }}</i>
@@ -128,10 +219,10 @@ async function finish() {
       <p>{{ game.drawn.length ? `${game.drawn.length} de 90 bolas` : 'El bombo está lleno: 90 bolas' }}</p>
       <p v-if="message" class="message" role="status">{{ message }}</p>
       <button v-if="over" class="go" @click="$emit('again')">Partida nueva</button>
-      <button v-else class="go" :disabled="busy || game.drawn.length >= 90" @click="onDraw">Sacar bola</button>
+      <button v-else class="go" :disabled="(busy && !auto) || game.drawn.length >= 90" @click="onDraw">{{ drawLabel }}</button>
       <div v-if="!over && paper" class="row">
-        <button :disabled="!last" @click="claim('line')">{{ game.line ? 'Corregir línea' : 'Cantar línea' }}</button>
-        <button :disabled="!last" @click="claim('bingo')">Cantar bingo</button>
+        <button :disabled="!last || locked" @click="claim('line')">{{ game.line ? 'Corregir línea' : 'Cantar línea' }}</button>
+        <button :disabled="!last || locked" @click="claim('bingo')">Cantar bingo</button>
       </div>
       <label v-if="!over">
         Automático
@@ -145,7 +236,7 @@ async function finish() {
       <div class="row">
         <VoiceToggle />
         <button :disabled="busy || (!over && !last)" @click="undo">{{ undoLabel }}</button>
-        <button v-if="!over" @click="finish">Terminar</button>
+        <button v-if="!over" :disabled="locked" @click="finish">Terminar</button>
       </div>
       <p v-if="voiceNote" role="status">{{ voiceNote }}</p>
       <details v-if="settings.on">
@@ -170,8 +261,13 @@ async function finish() {
   align-items: start;
 }
 .caller { display: grid; gap: 14px; justify-items: center; text-align: center; }
+.stage { --ball: min(58vw, 250px); width: calc(var(--ball) * 1.2); aspect-ratio: 1; display: grid; place-items: center; }
+.stage > * { grid-area: 1 / 1; }
+.drum-leave-active { transition: opacity 0.3s; }
+.drum-leave-to { opacity: 0; }
 .ball {
-  width: min(58vw, 250px);
+  position: relative;
+  width: var(--ball);
   aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
@@ -183,8 +279,10 @@ async function finish() {
   font: 400 clamp(76px, 22vw, 104px)/1 var(--display);
   box-shadow: 0 14px 0 -4px var(--deep);
 }
-.ball.pop { animation: pop 0.45s cubic-bezier(0.2, 1.5, 0.4, 1); }
-@keyframes pop { from { transform: translateY(-60px) rotate(-140deg) scale(0.4); } }
+.ball.away { visibility: hidden; }
+/* Grows from where the drum leaves the ball. */
+.ball.pop { animation: pop 0.45s cubic-bezier(0.2, 1.3, 0.4, 1); }
+@keyframes pop { from { transform: translate(31.8%, 48.6%) scale(0.126); } }
 .last { display: flex; gap: 6px; min-height: 38px; justify-content: center; }
 .last i { font: 400 16px/38px var(--display); width: 38px; border-radius: 50%; background: #fff; color: var(--ink); }
 .caller .go { width: 100%; }
@@ -232,6 +330,7 @@ summary { cursor: pointer; font-weight: 700; padding: 10px 0; min-height: 44px; 
 }
 @media (max-width: 640px) {
   .game { grid-template-columns: minmax(0, 1fr); }
-  .ball { width: 170px; font-size: 72px; }
+  .stage { --ball: 170px; }
+  .ball { font-size: 72px; }
 }
 </style>
