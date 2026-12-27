@@ -29,6 +29,9 @@ downloaded (60-115 MB with Piper, 354 MB for all the Kokoro ones); after that it
 To connect from another device at home, add `--host 0.0.0.0`. There are no
 users or passwords, so do not expose it to the internet.
 
+The screen stays on during a game, even if paused. Browsers only allow this
+on `localhost` or over HTTPS, so other devices follow their own screen timeout.
+
 ## Development
 
 In VS Code, run **Bingo (all)** from the Run and Debug panel. Or use two

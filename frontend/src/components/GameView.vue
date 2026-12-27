@@ -5,6 +5,7 @@ import { ask } from '../dialog'
 import { play, prizeText } from '../games'
 import { unlockRattle } from '../rattle'
 import { hush, say, settings, unlockAudio, voiceNote } from '../speech'
+import { keepScreenOn } from '../wakeLock'
 import BallDrum from './BallDrum.vue'
 import CardGrid from './CardGrid.vue'
 import RattleToggle from './RattleToggle.vue'
@@ -116,6 +117,8 @@ const auto = ref(0)
 /** false with an interval chosen: paused. */
 const running = ref(false)
 let run = 0
+
+keepScreenOn(() => !over.value)
 
 /** Keeps the interval, to resume later. A ball already drawn still comes out. */
 function pauseAuto() {
