@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, shallowRef, watch } from 'vue'
-import { knock } from '../rattle'
+import { knock, roll } from '../rattle'
 
 /** rest: still, or stopping if it was turning. spin: turning. out: `ball` leaves through the hatch. */
 const props = defineProps<{
@@ -32,11 +32,13 @@ const STOP_SECONDS = 2
  * lying on each other always hit a little. */
 const SOFT_HIT = 200
 const HARD_HIT = 800
+/** When the ball reaches the chute, to roll down it until the end. */
+const LANDING = 0.5
 /** Where the ball goes when it leaves, after its place in the drum. It ends on
  * the tray, where the big ball in GameView starts growing. */
 const WAY_OUT = [
   { at: 0.25, x: CX, y: 288 },
-  { at: 0.5, x: CX, y: 341 },
+  { at: LANDING, x: CX, y: 341 },
   { at: 1, x: 306, y: 362 },
 ]
 
@@ -166,12 +168,16 @@ for (let i = 0; i < 2 / STEP; i++) step(0)
 const frame = shallowRef(snapshot())
 
 let request = 0
+let silenceRoll = () => {}
 watch(
   () => props.phase,
   (phase) => {
     cancelAnimationFrame(request)
     if (phase === 'rest' && speed < 0.1) return
-    if (phase === 'out') chooseLeaving()
+    if (phase === 'out') {
+      chooseLeaving()
+      silenceRoll = roll(props.seconds * LANDING, props.seconds * (1 - LANDING))
+    }
     const start = performance.now()
     let before = start
     let owed = 0
@@ -194,7 +200,10 @@ watch(
   },
   { immediate: true },
 )
-onUnmounted(() => cancelAnimationFrame(request))
+onUnmounted(() => {
+  cancelAnimationFrame(request)
+  silenceRoll()
+})
 </script>
 
 <template>
